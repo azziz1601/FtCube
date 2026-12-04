@@ -143,7 +143,7 @@ impl JITMemoryProvider for DenseArena {
             let page = region::page::size();
             let page_start = start & !(page - 1);
             if page_start < inner.exec_end {
-                let base = unsafe { inner.alloc.as_ptr::<u8>() };
+                let base = inner.alloc.as_ptr::<u8>();
                 unsafe {
                     region::protect(
                         base.add(page_start),
@@ -178,7 +178,7 @@ impl JITMemoryProvider for DenseArena {
             if inner.offset > inner.exec_end {
                 let page = region::page::size();
                 let protect_end = (inner.offset + page - 1) & !(page - 1);
-                let base = unsafe { inner.alloc.as_ptr::<u8>() };
+                let base = inner.alloc.as_ptr::<u8>();
                 unsafe {
                     region::protect(
                         base.add(inner.exec_end),
@@ -195,7 +195,7 @@ impl JITMemoryProvider for DenseArena {
             #[cfg(target_arch = "aarch64")]
             unsafe {
                 flush_icache(
-                    unsafe { inner.alloc.as_ptr::<u8>().add(dirty_start) },
+                    unsafe { inner.alloc.as_mut_ptr::<u8>().add(dirty_start) },
                     dirty_end - dirty_start,
                 );
             }

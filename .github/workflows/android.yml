@@ -49,7 +49,7 @@ jobs:
           git submodule update --init third_party/gecko
           ok=0
           for i in 1 2 3; do
-            if git -C third_party/gecko submodule update --init submodules/chipi-spec submodules/solstice; then
+            if git -C third_party/gecko submodule update --init submodules/chipi-spec submodules/solstice submodules/dolphin; then
               ok=1; break
             fi
             echo "submodule fetch attempt $i failed; retrying"; sleep 10
