@@ -32,8 +32,8 @@ jobs:
       - name: Cache Rust
         uses: Swatinem/rust-cache@v2
 
-      - name: Run workspace tests
-        run: cargo test --workspace --exclude ftcube-android
+      - name: Run FtCube core tests
+        run: cargo test -p ftcube-core -p ftcube-cpu -p ftcube-mem -p ftcube-disc
 
   build-apk:
     name: Build Android APK

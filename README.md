@@ -47,7 +47,7 @@ GitHub Actions (`.github/workflows/android.yml`); artifacts are uploaded as
 Rust unit tests can still be run for the host-side core crates:
 
 ```bash
-cargo test --workspace --exclude ftcube-android
+cargo test -p ftcube-core -p ftcube-cpu -p ftcube-mem -p ftcube-disc
 ```
 
 APK artifact name in CI: `FtCube-debug-apk`; inside the artifact the file is
@@ -57,7 +57,7 @@ APK artifact name in CI: `FtCube-debug-apk`; inside the artifact the file is
 
 Every push to `main` and every manual dispatch runs:
 
-1. `cargo test --workspace --exclude ftcube-android`
+1. `cargo test -p ftcube-core -p ftcube-cpu -p ftcube-mem -p ftcube-disc`
 2. Rust cross-compilation for Android
 3. Gradle `assembleDebug`
 4. Upload of the installable debug APK as the `FtCube-debug-apk` artifact
