@@ -1,0 +1,27 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Android / Gradle
+/android/.gradle/
+/android/.idea/
+/android/local.properties
+/android/app/build/
+/android/build/
+/android/app/src/main/jniLibs/
+*.apk
+*.aab
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# Local test assets. Never commit disc images, BIOS dumps, or keys.
+*.iso
+*.gcm
+*.gcz
+*.rvz
+*.wbfs
+*.bin
+*.raw

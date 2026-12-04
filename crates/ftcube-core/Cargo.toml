@@ -1,0 +1,10 @@
+[package]
+name = "ftcube-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ftcube-cpu = { path = "../ftcube-cpu" }
+ftcube-disc = { path = "../ftcube-disc" }
+ftcube-mem = { path = "../ftcube-mem" }
