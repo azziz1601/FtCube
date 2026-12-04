@@ -1,7 +1,7 @@
 diff --git a/crates/backend-wgpu/src/sink.rs b/crates/backend-wgpu/src/sink.rs
 --- a/crates/backend-wgpu/src/sink.rs
 +++ b/crates/backend-wgpu/src/sink.rs
-@@ -178,9 +178,32 @@ impl RenderWorker {
+@@ -178,9 +178,28 @@ impl RenderWorker {
  
      fn exec_action(&mut self, action: GxAction) {
 -        self.gx.process_action(&self.device, &self.queue, &action);
