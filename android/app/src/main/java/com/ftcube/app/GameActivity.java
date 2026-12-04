@@ -1,0 +1,244 @@
+package com.ftcube.app;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+
+public final class GameActivity extends Activity implements SurfaceHolder.Callback {
+    public static final String EXTRA_ISO_URI = "iso_uri";
+    private static final int RENDER_WIDTH = 1280;
+    private static final int RENDER_HEIGHT = 720;
+
+    static {
+        System.loadLibrary("ftcube");
+    }
+
+    private static native String nativeRun(int fd, Surface surface, int width, int height);
+
+    private static native void nativeStop();
+
+    private static native void nativeSetPad(
+            int buttons,
+            int stickX,
+            int stickY,
+            int substickX,
+            int substickY,
+            int triggerLeft,
+            int triggerRight);
+
+    private static native String nativeStatus();
+
+    private SurfaceView surfaceView;
+    private TextView statusView;
+    private ParcelFileDescriptor discPfd;
+    private Thread emulatorThread;
+    private volatile boolean surfaceReady;
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable statusTick = new Runnable() {
+        @Override
+        public void run() {
+            if (emulatorThread != null) {
+                statusView.setText(nativeStatus());
+                uiHandler.postDelayed(this, 1000);
+            }
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        hideSystemUi();
+
+        String uriString = getIntent().getStringExtra(EXTRA_ISO_URI);
+        if (uriString == null) {
+            finish();
+            return;
+        }
+
+        try {
+            discPfd = getContentResolver().openFileDescriptor(Uri.parse(uriString), "r");
+        } catch (Exception error) {
+            showFatal("Could not open the selected disc:\n" + error);
+            return;
+        }
+        if (discPfd == null) {
+            showFatal("Could not open the selected disc.");
+            return;
+        }
+
+        FrameLayout root = new FrameLayout(this);
+        surfaceView = new SurfaceView(this);
+        surfaceView.getHolder().setFixedSize(RENDER_WIDTH, RENDER_HEIGHT);
+        surfaceView.getHolder().addCallback(this);
+        root.addView(surfaceView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+
+        GamepadView pad = new GamepadView(this);
+        root.addView(pad, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+
+        statusView = new TextView(this);
+        statusView.setText("starting Rust core...");
+        statusView.setTextColor(Color.WHITE);
+        statusView.setTextSize(12);
+        statusView.setPadding(24, 16, 24, 16);
+        statusView.setBackgroundColor(0x99000000);
+        FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT);
+        statusParams.leftMargin = 24;
+        statusParams.topMargin = 16;
+        root.addView(statusView, statusParams);
+
+        setContentView(root);
+    }
+
+    private void hideSystemUi() {
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+    }
+
+    @Override
+    public void surfaceCreated(SurfaceHolder holder) {
+        surfaceReady = true;
+        startEmulator(holder.getSurface());
+    }
+
+    @Override
+    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        // The surface is fixed at 1280x720; no reconfigure needed.
+    }
+
+    @Override
+    public void surfaceDestroyed(SurfaceHolder holder) {
+        surfaceReady = false;
+        stopEmulator();
+    }
+
+    private void startEmulator(Surface surface) {
+        if (emulatorThread != null || discPfd == null) {
+            return;
+        }
+
+        final int fd = discPfd.detachFd();
+        discPfd = null;
+        final Surface renderSurface = surface;
+        emulatorThread = new Thread(() -> {
+            String error;
+            try {
+                error = nativeRun(fd, renderSurface, RENDER_WIDTH, RENDER_HEIGHT);
+            } catch (Throwable throwable) {
+                error = "native call failed:\n" + throwable;
+            }
+            final String result = error;
+            runOnUiThread(() -> onEmulatorFinished(result));
+        }, "ftcube-emu");
+        emulatorThread.start();
+        uiHandler.post(statusTick);
+    }
+
+    private void stopEmulator() {
+        nativeStop();
+        Thread thread = emulatorThread;
+        emulatorThread = null;
+        uiHandler.removeCallbacks(statusTick);
+        if (thread != null) {
+            try {
+                thread.join(8000);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void onEmulatorFinished(String error) {
+        emulatorThread = null;
+        uiHandler.removeCallbacks(statusTick);
+        if (error != null && !error.isEmpty()) {
+            showFatal(error);
+        } else {
+            finish();
+        }
+    }
+
+    private void showFatal(String message) {
+        if (isFinishing()) {
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("FtCube")
+                .setMessage(message)
+                .setPositiveButton("Close", (dialog, which) -> finish())
+                .setCancelable(false)
+                .show();
+    }
+
+    void updatePad(
+            int buttons,
+            int stickX,
+            int stickY,
+            int substickX,
+            int substickY,
+            int triggerLeft,
+            int triggerRight) {
+        if (emulatorThread != null) {
+            nativeSetPad(
+                    buttons,
+                    stickX,
+                    stickY,
+                    substickX,
+                    substickY,
+                    triggerLeft,
+                    triggerRight);
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        stopEmulator();
+        finish();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (!isFinishing()) {
+            stopEmulator();
+            finish();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopEmulator();
+        if (discPfd != null) {
+            try {
+                discPfd.close();
+            } catch (Exception ignored) {
+            }
+            discPfd = null;
+        }
+        super.onDestroy();
+    }
+}

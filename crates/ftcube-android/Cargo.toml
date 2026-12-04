@@ -11,3 +11,16 @@ crate-type = ["cdylib"]
 [dependencies]
 ftcube-core = { path = "../ftcube-core" }
 jni.workspace = true
+
+# Mature Rust GameCube core (GPL-3.0-or-later), pinned as a git submodule.
+gecko = { path = "../../third_party/gecko/crates/gecko" }
+backend-wgpu = { path = "../../third_party/gecko/crates/backend-wgpu" }
+gecko-image = { package = "image", path = "../../third_party/gecko/crates/image", default-features = false }
+
+wgpu = "29.0.3"
+pollster = "0.4"
+raw-window-handle = "0.6"
+
+android_logger = "0.15"
+log = "0.4"
+tracing = { version = "0.1", features = ["log"] }

@@ -22,6 +22,8 @@ public final class MainActivity extends Activity {
     }
 
     private TextView status;
+    private Button play;
+    private Uri selectedDisc;
 
     public static native String nativeCoreVersion();
 
@@ -37,10 +39,12 @@ public final class MainActivity extends Activity {
         status.setText(
                 "Rust core loaded.\n\n"
                         + nativeCoreVersion()
-                        + "\n\nThis APK is the Android/Rust foundation, not a playable "
-                        + "GameCube emulator yet.\n\n"
-                        + "Select a GameCube ISO/GCM to inspect its disc header, or run "
-                        + "the CPU/memory self-test."
+                        + "\n\n"
+                        + "This build integrates the Rust Gecko GameCube core and a Vulkan "
+                        + "renderer. Select a GameCube ISO/GCM dump that you legally own, "
+                        + "then press Play.\n\n"
+                        + "Experimental: no audio sink yet, no bundled BIOS, and "
+                        + "Conflict: Desert Storm 2 has not been verified. No ROMs are bundled."
         );
     }
 
@@ -60,7 +64,7 @@ public final class MainActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("GameCube emulation research shell  \u00b7  Rust core");
+        subtitle.setText("GameCube emulator  \u00b7  Rust core  \u00b7  Vulkan");
         subtitle.setTextColor(Color.rgb(122, 162, 255));
         subtitle.setTextSize(15);
         subtitle.setPadding(0, 0, 0, dp(20));
@@ -74,7 +78,7 @@ public final class MainActivity extends Activity {
         pick.setAllCaps(false);
         LinearLayout.LayoutParams pickParams =
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        pickParams.setMargins(0, 0, dp(8), dp(16));
+        pickParams.setMargins(0, 0, dp(8), dp(12));
         pick.setLayoutParams(pickParams);
         pick.setOnClickListener(view -> pickDisc());
         actions.addView(pick);
@@ -84,12 +88,23 @@ public final class MainActivity extends Activity {
         selfTest.setAllCaps(false);
         LinearLayout.LayoutParams testParams =
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        testParams.setMargins(dp(8), 0, 0, dp(16));
+        testParams.setMargins(dp(8), 0, 0, dp(12));
         selfTest.setLayoutParams(testParams);
         selfTest.setOnClickListener(view -> status.setText(nativeSelfTest()));
         actions.addView(selfTest);
 
         root.addView(actions);
+
+        play = new Button(this);
+        play.setText("Play selected disc");
+        play.setAllCaps(false);
+        play.setEnabled(false);
+        play.setOnClickListener(view -> launchGame());
+        LinearLayout.LayoutParams playParams =
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
+        playParams.setMargins(0, 0, 0, dp(16));
+        play.setLayoutParams(playParams);
+        root.addView(play);
 
         TextView statusLabel = new TextView(this);
         statusLabel.setText("STATUS");
@@ -112,8 +127,8 @@ public final class MainActivity extends Activity {
         TextView note = new TextView(this);
         note.setText(
                 "\nDisc images and BIOS dumps are not bundled. Only use media you "
-                        + "legally own. Rendering, CPU JIT, audio and the Vulkan GX "
-                        + "backend are the next milestones."
+                        + "legally own. The Gecko core is GPL-3.0-or-later; see the "
+                        + "repository for source and attribution."
         );
         note.setTextColor(Color.rgb(142, 150, 164));
         note.setTextSize(12);
@@ -143,6 +158,16 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void launchGame() {
+        if (selectedDisc == null) {
+            status.setText("Select a GameCube ISO/GCM first.");
+            return;
+        }
+        Intent intent = new Intent(this, GameActivity.class);
+        intent.putExtra(GameActivity.EXTRA_ISO_URI, selectedDisc.toString());
+        startActivity(intent);
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -157,6 +182,8 @@ public final class MainActivity extends Activity {
         }
 
         status.setText("Reading disc header...\n\n" + uri);
+        play.setEnabled(false);
+        selectedDisc = null;
         try (ParcelFileDescriptor descriptor =
                      getContentResolver().openFileDescriptor(uri, "r")) {
             if (descriptor == null) {
@@ -166,6 +193,10 @@ public final class MainActivity extends Activity {
             int fd = descriptor.detachFd();
             String report = nativeInspectDisc(fd);
             status.setText(report + "\n\nSource: " + uri.getLastPathSegment());
+            if (report.startsWith("Disc ID:")) {
+                selectedDisc = uri;
+                play.setEnabled(true);
+            }
         } catch (Exception error) {
             status.setText("Could not read the selected disc:\n" + error);
         }

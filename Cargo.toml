@@ -9,18 +9,40 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-license = "MIT"
+license = "GPL-3.0-or-later"
 authors = ["FtCube contributors"]
 repository = "https://github.com/azziz1601/FtCube"
 
 [workspace.dependencies]
 jni = { version = "0.21", default-features = false }
 
+# Gecko's workspace patches these crates to its own forks. Cargo ignores
+# [patch] tables outside the workspace root, so mirror the required entries
+# here. The wgpu fork carries a Vulkan upload-staging fix that matters on
+# mobile GPUs; the Cranelift fork exposes the JITMemoryProvider API used by
+# Gecko's dense code arena.
+[patch.crates-io]
+cranelift-codegen = { git = "https://github.com/ioncodes/wasmtime", branch = "gecko" }
+cranelift-frontend = { git = "https://github.com/ioncodes/wasmtime", branch = "gecko" }
+cranelift-jit = { git = "https://github.com/ioncodes/wasmtime", branch = "gecko" }
+cranelift-module = { git = "https://github.com/ioncodes/wasmtime", branch = "gecko" }
+cranelift-native = { git = "https://github.com/ioncodes/wasmtime", branch = "gecko" }
+
+wgpu = { git = "https://github.com/ioncodes/wgpu", branch = "gecko" }
+wgpu-core = { git = "https://github.com/ioncodes/wgpu", branch = "gecko" }
+wgpu-hal = { git = "https://github.com/ioncodes/wgpu", branch = "gecko" }
+wgpu-types = { git = "https://github.com/ioncodes/wgpu", branch = "gecko" }
+wgpu-naga-bridge = { git = "https://github.com/ioncodes/wgpu", branch = "gecko" }
+naga = { git = "https://github.com/ioncodes/wgpu", branch = "gecko" }
+wgpu-core-deps-apple = { git = "https://github.com/ioncodes/wgpu", branch = "gecko" }
+wgpu-core-deps-emscripten = { git = "https://github.com/ioncodes/wgpu", branch = "gecko" }
+wgpu-core-deps-wasm = { git = "https://github.com/ioncodes/wgpu", branch = "gecko" }
+wgpu-core-deps-windows-linux-android = { git = "https://github.com/ioncodes/wgpu", branch = "gecko" }
+
 [profile.release]
 opt-level = 3
-lto = "thin"
+lto = "fat"
 codegen-units = 1
-panic = "abort"
 strip = "symbols"

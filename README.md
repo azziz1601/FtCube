@@ -2,13 +2,15 @@
 
 [![Android APK](https://github.com/azziz1601/FtCube/actions/workflows/android.yml/badge.svg)](https://github.com/azziz1601/FtCube/actions/workflows/android.yml)
 
-FtCube is a from-scratch GameCube emulator project written in Rust, with an Android
-shell and APK builds produced by GitHub Actions.
+FtCube is an experimental GameCube emulator project written in Rust, with an
+Android shell and APK builds produced by GitHub Actions.
 
-**Current status: bootstrap / foundation, not a playable emulator.** The first APK
-proves the Rust-to-Android pipeline and includes a real GameCube disc-header parser
-plus a small CPU/memory self-test. CPU JIT, DSP, and the Vulkan GX renderer are the
-next milestones.
+**Current status: experimental.** FtCube builds on the mature Rust GameCube core
+Gecko (GPL-3.0-or-later, pinned as a submodule) with its Cranelift JIT, Solstice
+IPL HLE apploader, and a Vulkan backend, plus an Android `SurfaceView`/JNI shell.
+It can boot a user-supplied GameCube disc and render it; it has **not** been
+verified on Conflict: Desert Storm 2, there is no audio sink yet, and no
+Dolphin-comparable FPS has been measured. No ROMs/BIOS/keys are bundled.
 
 ## Target
 
@@ -22,10 +24,12 @@ next milestones.
 ```text
 crates/
   ftcube-core/     Emulator facade, versioning, self-test
-  ftcube-cpu/      PowerPC Gekko interpreter foundation
+  ftcube-cpu/      PowerPC Gekko interpreter foundation (fallback self-test core)
   ftcube-mem/      24 MB MEM1 + 16 MB ARAM, big-endian access
   ftcube-disc/     GameCube disc-header parser
   ftcube-android/  JNI cdylib consumed by the Android APK
+third_party/gecko/ Mature Rust GameCube core used for boot/JIT/render (GPL-3.0)
+patches/           Local Android patches applied to Gecko in CI (W^X JIT arena)
 android/           Java Android shell (UI only; core is Rust)
 .github/workflows/ CI: Rust tests + Android APK artifact
 docs/              Architecture, roadmap, benchmark plan
@@ -34,39 +38,26 @@ docs/              Architecture, roadmap, benchmark plan
 The emulator core does **not** contain or bundle game ROMs, BIOS images, keys, or
 copyrighted assets. Supply your own legally dumped disc when testing.
 
-## Build locally
+## Builds
 
-### Rust tests
+Do not build the APK locally. Rust tests and the Android APK are built in
+GitHub Actions (`.github/workflows/android.yml`); artifacts are uploaded as
+`FtCube-debug-apk`.
 
-```bash
-cargo test --workspace
-```
-
-### Android APK
-
-Prerequisites:
-
-- Rust with `aarch64-linux-android` and `x86_64-linux-android` targets
-- Android SDK + NDK
-- `cargo-ndk`
-- JDK 17 and Gradle 8.7
+Rust unit tests can still be run for the host-side core crates:
 
 ```bash
-cargo ndk --platform 26 -t arm64-v8a -t x86_64 \
-  -o android/app/src/main/jniLibs \
-  build --release -p ftcube-android
-
-cd android
-gradle :app:assembleDebug
+cargo test --workspace --exclude ftcube-android
 ```
 
-APK: `android/app/build/outputs/apk/debug/app-debug.apk`
+APK artifact name in CI: `FtCube-debug-apk`; inside the artifact the file is
+`app-debug.apk`.
 
 ## CI
 
 Every push to `main` and every manual dispatch runs:
 
-1. `cargo test --workspace`
+1. `cargo test --workspace --exclude ftcube-android`
 2. Rust cross-compilation for Android
 3. Gradle `assembleDebug`
 4. Upload of the installable debug APK as the `FtCube-debug-apk` artifact
@@ -78,4 +69,7 @@ primary test game correctly before attempting to beat Dolphin's average FPS.
 
 ## License
 
-MIT. No third-party emulator source code is copied into this repository.
+GPL-3.0-or-later. The pinned Gecko GameCube core is GPL-3.0-or-later;
+this repository replaces its JIT arena with an Android-compatible version and
+applies no other changes. No game ROMs, BIOS images, keys, or copyrighted assets
+are bundled; provide your own legally dumped disc.

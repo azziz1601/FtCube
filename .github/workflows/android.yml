@@ -22,6 +22,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Fetch Gecko core and its code generators
+        run: |
+          git submodule update --init third_party/gecko
+          git -C third_party/gecko submodule update --init submodules/chipi-spec submodules/solstice
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
@@ -29,16 +34,25 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Run workspace tests
-        run: cargo test --workspace
+        run: cargo test --workspace --exclude ftcube-android
 
   build-apk:
     name: Build Android APK
     needs: rust-tests
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 180
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Fetch Gecko core and its code generators
+        run: |
+          git submodule update --init third_party/gecko
+          git -C third_party/gecko submodule update --init submodules/chipi-spec submodules/solstice
+
+      - name: Patch Gecko JIT for Android W^X
+        run: |
+          cp patches/gecko-android-arena.rs third_party/gecko/crates/gecko/src/jit/arena.rs
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -65,22 +79,22 @@ jobs:
           "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125"
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/26.1.10909125" >> "$GITHUB_ENV"
 
-      - name: Install Rust Android targets
+      - name: Install Rust Android target
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,x86_64-linux-android
+          targets: aarch64-linux-android
 
       - name: Cache Rust
         uses: Swatinem/rust-cache@v2
         with:
-          key: android
+          key: android-gecko-v2
 
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
 
       - name: Build Rust core for Android
         run: |
-          cargo ndk --platform 26 -t arm64-v8a -t x86_64 \
+          cargo ndk --platform 26 -t arm64-v8a \
             -o android/app/src/main/jniLibs \
             build --release -p ftcube-android
 
