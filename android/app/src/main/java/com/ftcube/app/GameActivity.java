@@ -21,10 +21,16 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 public final class GameActivity extends Activity implements SurfaceHolder.Callback {
@@ -198,13 +204,66 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (isFinishing()) {
             return;
         }
+
+        // Always write a complete on-disk log too; Copy log is a convenience,
+        // not the only place the error is preserved.
+        String savedLog;
+        try {
+            savedLog = writeLogToDisk(message);
+        } catch (Throwable diskError) {
+            savedLog = "could not write log file: " + stackTraceToString(diskError);
+        }
+
+        String displayMessage = message + "\n\nLog disk: " + savedLog;
+
         new AlertDialog.Builder(this)
                 .setTitle("FtCube")
-                .setMessage(message)
+                .setMessage(displayMessage)
                 .setPositiveButton("Close", (dialog, which) -> finish())
-                .setNeutralButton("Copy log", (dialog, which) -> copyFullLog(message))
+                .setNeutralButton("Copy log", (dialog, which) -> copyFullLog(displayMessage))
                 .setCancelable(false)
                 .show();
+    }
+
+    /**
+     * Create a new session folder under app storage with a `log/` subfolder
+     * and write one UTF-8 file per error timestamp. No storage permission is
+     * needed for app-specific external storage.
+     */
+    private String writeLogToDisk(String message) throws Exception {
+        String stamp = timestamp();
+
+        File base = getExternalFilesDir(null);
+        if (base == null) {
+            base = getFilesDir();
+        }
+
+        File root = new File(base, "FtCube-logs");
+        File session = new File(root, stamp);
+        File logDir = new File(session, "log");
+        if (!logDir.isDirectory() && !logDir.mkdirs() && !logDir.isDirectory()) {
+            throw new Exception("could not create log directory: " + logDir.getAbsolutePath());
+        }
+
+        File logFile = new File(logDir, stamp + ".txt");
+        String full = "FtCube error\n\n"
+                + message
+                + "\n\n--- logcat ---\n"
+                + readOwnLogcat()
+                + "\n";
+
+        try (OutputStreamWriter writer = new OutputStreamWriter(
+                new FileOutputStream(logFile, false),
+                StandardCharsets.UTF_8)) {
+            writer.write(full);
+            writer.flush();
+        }
+
+        return logFile.getAbsolutePath();
+    }
+
+    private static String timestamp() {
+        return new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(new Date());
     }
 
     /** Copy the full error message plus recent logcat for this app process. */
