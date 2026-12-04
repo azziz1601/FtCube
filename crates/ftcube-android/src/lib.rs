@@ -15,7 +15,7 @@ use gecko::{ExecutionMode, GameCube, HostInput};
 use jni::objects::{JClass, JObject};
 use jni::sys::{jint, jstring};
 use jni::JNIEnv;
-use raw_window_handle::{AndroidNdkWindowHandle, RawWindowHandle};
+use raw_window_handle::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
 
 const DISC_HEADER_LEN: usize = 0x400;
 
@@ -133,7 +133,9 @@ fn run_emulator(fd: i32, window: *mut c_void, width: u32, height: u32) -> Result
     let window = NonNull::new(window).ok_or("ANativeWindow was null")?;
     let raw_handle = RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(window));
     let target = wgpu::SurfaceTargetUnsafe::RawHandle {
-        raw_display_handle: None,
+        // wgpu 29 requires a display handle. On Android it is an empty marker;
+        // the real native window is `ANativeWindow` in `raw_window_handle`.
+        raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
         raw_window_handle: raw_handle,
     };
     let surface = unsafe { instance.create_surface_unsafe(target) }
