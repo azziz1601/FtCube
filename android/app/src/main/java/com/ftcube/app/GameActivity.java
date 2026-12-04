@@ -186,10 +186,12 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         emulatorThread = null;
         uiHandler.removeCallbacks(statusTick);
         if (error != null && !error.isEmpty()) {
+            // Keep GameActivity open so the user can read and copy the full log.
+            // Only the explicit Close/Back buttons should leave the activity.
             showFatal(error);
-        } else {
-            finish();
         }
+        // Do not finish() here. Returning to the main menu automatically would
+        // remove the error dialog before Copy log can be used.
     }
 
     private void showFatal(String message) {
@@ -213,9 +215,16 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 + readOwnLogcat();
 
         ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-        if (clipboard != null) {
+        if (clipboard == null) {
+            Toast.makeText(this, "Clipboard tidak tersedia", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
             clipboard.setPrimaryClip(ClipData.newPlainText("FtCube log", full));
             Toast.makeText(this, "Log lengkap disalin", Toast.LENGTH_SHORT).show();
+        } catch (Throwable clipboardError) {
+            // Never let clipboard/log collection kill the activity.
+            Toast.makeText(this, "Gagal copy log", Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -279,10 +288,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     @Override
     protected void onPause() {
         super.onPause();
-        if (!isFinishing()) {
-            stopEmulator();
-            finish();
-        }
+        // Stop the native loop, but do NOT finish(). If nativeRun returns
+        // after nativeStop, onEmulatorFinished must not bounce to MainActivity.
+        stopEmulator();
     }
 
     @Override
