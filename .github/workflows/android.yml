@@ -22,10 +22,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Fetch Gecko core and its code generators
+      - name: Fetch Gecko core
         run: |
           git submodule update --init third_party/gecko
-          git -C third_party/gecko submodule update --init submodules/chipi-spec submodules/solstice
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -48,7 +47,14 @@ jobs:
       - name: Fetch Gecko core and its code generators
         run: |
           git submodule update --init third_party/gecko
-          git -C third_party/gecko submodule update --init submodules/chipi-spec submodules/solstice
+          ok=0
+          for i in 1 2 3; do
+            if git -C third_party/gecko submodule update --init submodules/chipi-spec submodules/solstice; then
+              ok=1; break
+            fi
+            echo "submodule fetch attempt $i failed; retrying"; sleep 10
+          done
+          [ "$ok" = "1" ] || exit 1
 
       - name: Patch Gecko JIT for Android W^X
         run: |
