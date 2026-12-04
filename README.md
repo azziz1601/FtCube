@@ -1,5 +1,7 @@
 # FtCube
 
+[![Android APK](https://github.com/azziz1601/FtCube/actions/workflows/android.yml/badge.svg)](https://github.com/azziz1601/FtCube/actions/workflows/android.yml)
+
 FtCube is a from-scratch GameCube emulator project written in Rust, with an Android
 shell and APK builds produced by GitHub Actions.
 
