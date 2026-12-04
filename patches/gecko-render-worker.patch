@@ -1,0 +1,34 @@
+diff --git a/crates/backend-wgpu/src/sink.rs b/crates/backend-wgpu/src/sink.rs
+--- a/crates/backend-wgpu/src/sink.rs
++++ b/crates/backend-wgpu/src/sink.rs
+@@ -178,9 +178,32 @@ impl RenderWorker {
+ 
+     fn exec_action(&mut self, action: GxAction) {
+-        self.gx.process_action(&self.device, &self.queue, &action);
++        // A rendering bug in one GX action must not kill the render worker:
++        // killing it makes later sends fail with SendError and hides the real
++        // original panic. Capture and log the panic, then keep the worker alive.
++        let render_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++            self.gx.process_action(&self.device, &self.queue, &action);
++        }));
++
++        if let Err(payload) = render_result {
++            let message = if let Some(message) = payload.downcast_ref::<&str>() {
++                (*message).to_string()
++            } else if let Some(message) = payload.downcast_ref::<String>() {
++                message.clone()
++            } else {
++                "unknown panic payload".to_string()
++            };
++            tracing::error!("render worker process_action panic: {message}");
++            return;
++        }
+ 
+         if matches!(&action, GxAction::CopyEfbToTexture { .. }) {
+-            let _ = self.gx.submit_pending(&self.queue);
++            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++                self.gx.submit_pending(&self.queue)
++            }));
+         }
+ 
+         match action {
