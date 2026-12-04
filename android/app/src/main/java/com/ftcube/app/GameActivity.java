@@ -2,6 +2,8 @@ package com.ftcube.app;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
@@ -16,6 +18,14 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeUnit;
 
 public final class GameActivity extends Activity implements SurfaceHolder.Callback {
     public static final String EXTRA_ISO_URI = "iso_uri";
@@ -149,7 +159,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             try {
                 error = nativeRun(fd, renderSurface, RENDER_WIDTH, RENDER_HEIGHT);
             } catch (Throwable throwable) {
-                error = "native call failed:\n" + throwable;
+                error = "native call failed:\n" + stackTraceToString(throwable);
             }
             final String result = error;
             runOnUiThread(() -> onEmulatorFinished(result));
@@ -190,8 +200,54 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 .setTitle("FtCube")
                 .setMessage(message)
                 .setPositiveButton("Close", (dialog, which) -> finish())
+                .setNeutralButton("Copy log", (dialog, which) -> copyFullLog(message))
                 .setCancelable(false)
                 .show();
+    }
+
+    /** Copy the full error message plus recent logcat for this app process. */
+    private void copyFullLog(String message) {
+        String full = "FtCube error\n\n"
+                + message
+                + "\n\n--- logcat ---\n"
+                + readOwnLogcat();
+
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (clipboard != null) {
+            clipboard.setPrimaryClip(ClipData.newPlainText("FtCube log", full));
+            Toast.makeText(this, "Log lengkap disalin", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private static String readOwnLogcat() {
+        Process process = null;
+        try {
+            process = new ProcessBuilder("logcat", "-d", "-t", "2000")
+                    .redirectErrorStream(true)
+                    .start();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            try (InputStream in = process.getInputStream()) {
+                in.transferTo(out);
+            }
+            if (!process.waitFor(2, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+            }
+            return out.toString(StandardCharsets.UTF_8.name());
+        } catch (Throwable error) {
+            return "logcat unavailable:\n" + stackTraceToString(error);
+        } finally {
+            if (process != null) {
+                process.destroyForcibly();
+            }
+        }
+    }
+
+    private static String stackTraceToString(Throwable throwable) {
+        StringWriter stringWriter = new StringWriter();
+        PrintWriter printWriter = new PrintWriter(stringWriter);
+        throwable.printStackTrace(printWriter);
+        printWriter.flush();
+        return stringWriter.toString();
     }
 
     void updatePad(

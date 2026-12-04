@@ -53,6 +53,32 @@ fn init_logging() {
                 .with_tag("FtCube"),
         );
         log::info!("FtCube 0.2.0 native core starting");
+
+        // Preserve the complete panic message, location and Rust backtrace in
+        // logcat. The Android error dialog has a "Copy log" button that copies
+        // the message plus recent logcat for this process.
+        std::panic::set_hook(Box::new(|info| {
+            let payload = if let Some(message) = info.payload().downcast_ref::<&str>() {
+                (*message).to_string()
+            } else if let Some(message) = info.payload().downcast_ref::<String>() {
+                message.clone()
+            } else {
+                "unknown panic payload".to_string()
+            };
+            let location = info
+                .location()
+                .map(|location| {
+                    format!(
+                        "{}:{}:{}",
+                        location.file(),
+                        location.line(),
+                        location.column()
+                    )
+                })
+                .unwrap_or_else(|| "unknown location".to_string());
+            let backtrace = std::backtrace::Backtrace::force_capture();
+            log::error!("native panic: {payload}\nlocation: {location}\nbacktrace:\n{backtrace}");
+        }));
     });
 }
 
