@@ -290,7 +290,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private static String readOwnLogcat() {
         Process process = null;
         try {
-            process = new ProcessBuilder("logcat", "-d", "-t", "2000")
+            // Restrict to this app process so system/Tran logs cannot push the
+            // native panic out of the tail window, and keep more lines.
+            process = new ProcessBuilder(
+                    "logcat", "-d", "--pid=" + android.os.Process.myPid(), "-t", "4000")
                     .redirectErrorStream(true)
                     .start();
             ByteArrayOutputStream out = new ByteArrayOutputStream();

@@ -6,7 +6,7 @@ use std::os::unix::io::FromRawFd;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, Once};
+use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
 
 use gecko::flipper::si::pad::{self, PadStatus};
@@ -49,7 +49,15 @@ fn init_logging() {
         #[cfg(target_os = "android")]
         android_logger::init_once(
             android_logger::Config::default()
-                .with_max_level(log::LevelFilter::Warn)
+                .with_max_level(log::LevelFilter::Info)
+                // Keep FtCube's own info lines (adapter, disc, startup) but
+                // silence Cranelift's multi-thousand-line IR dumps, which
+                // previously pushed native panic lines out of logcat.
+                .with_filter(
+                    android_logger::FilterBuilder::new()
+                        .parse("warn,ftcube_android=info")
+                        .build(),
+                )
                 .with_tag("FtCube"),
         );
         log::info!("FtCube 0.2.0 native core starting");
@@ -77,7 +85,11 @@ fn init_logging() {
                 })
                 .unwrap_or_else(|| "unknown location".to_string());
             let backtrace = std::backtrace::Backtrace::force_capture();
-            log::error!("native panic: {payload}\nlocation: {location}\nbacktrace:\n{backtrace}");
+            let thread = std::thread::current();
+            let thread_name = thread.name().unwrap_or("unnamed");
+            log::error!(
+                "native panic on thread '{thread_name}': {payload}\nlocation: {location}\nbacktrace:\n{backtrace}"
+            );
         }));
     });
 }
@@ -158,6 +170,13 @@ fn run_emulator(fd: i32, window: *mut c_void, width: u32, height: u32) -> Result
 
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
         .map_err(|error| format!("could not create Vulkan device: {error}"))?;
+
+    // wgpu's default uncaptured-error handler panics. On Android drivers a
+    // single validation/OOM error would then kill the render worker thread and
+    // surface later as a useless `SendError`. Log the real error instead.
+    device.on_uncaptured_error(Arc::new(|error| {
+        log::error!("wgpu uncaptured error: {error}");
+    }));
 
     let caps = surface.get_capabilities(&adapter);
     let format = caps

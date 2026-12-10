@@ -1,34 +1,267 @@
-diff --git a/crates/backend-wgpu/src/sink.rs b/crates/backend-wgpu/src/sink.rs
---- a/crates/backend-wgpu/src/sink.rs
-+++ b/crates/backend-wgpu/src/sink.rs
-@@ -178,9 +178,28 @@ impl RenderWorker {
+diff --git a/crates/backend-wgpu/src/render.rs b/crates/backend-wgpu/src/render.rs
+index 544cd07..f7b20bf 100644
+--- a/crates/backend-wgpu/src/render.rs
++++ b/crates/backend-wgpu/src/render.rs
+@@ -1275,11 +1275,16 @@ impl GxRenderer {
  
-     fn exec_action(&mut self, action: GxAction) {
--        self.gx.process_action(&self.device, &self.queue, &action);
-+        // A rendering bug in one GX action must not kill the render worker:
-+        // killing it makes later sends fail with SendError and hides the real
-+        // original panic. Capture and log the panic, then keep the worker alive.
-+        let render_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-+            self.gx.process_action(&self.device, &self.queue, &action);
-+        }));
-+
-+        if let Err(payload) = render_result {
-+            let message = if let Some(message) = payload.downcast_ref::<&str>() {
-+                (*message).to_string()
-+            } else if let Some(message) = payload.downcast_ref::<String>() {
-+                message.clone()
-+            } else {
-+                "unknown panic payload".to_string()
-+            };
-+            tracing::error!("render worker process_action panic: {message}");
-+            return;
-+        }
+         let submission_index = self.submit_pending(queue);
  
-         if matches!(&action, GxAction::CopyEfbToTexture { .. }) {
--            let _ = self.gx.submit_pending(&self.queue);
-+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-+                self.gx.submit_pending(&self.queue)
-+            }));
++        let mut map_results = Vec::with_capacity(self.pending_writebacks.len());
+         for pending in &self.pending_writebacks {
++            let (tx, rx) = std::sync::mpsc::channel();
+             pending
+                 .staging
+                 .slice(..pending.staging_size)
+-                .map_async(wgpu::MapMode::Read, |_| {});
++                .map_async(wgpu::MapMode::Read, move |result| {
++                    let _ = tx.send(result);
++                });
++            map_results.push(rx);
          }
  
-         match action {
+         if let Err(err) = device.poll(wgpu::PollType::Wait {
+@@ -1296,7 +1301,16 @@ impl GxRenderer {
+         }
+ 
+         let pending: Vec<PendingWriteback> = self.pending_writebacks.drain(..).collect();
+-        for w in pending {
++        for (w, map_result) in pending.into_iter().zip(map_results) {
++            // `get_mapped_range` panics when the map failed (device lost, OOM,
++            // driver rejection). Skip that writeback instead of killing the
++            // render worker thread and masking the real error.
++            if !matches!(map_result.try_recv(), Ok(Ok(()))) {
++                tracing::warn!("efb writeback staging map failed; skipping copy");
++                self.return_readback_staging(w.staging, w.staging_capacity);
++                continue;
++            }
++
+             let mut rgba = vec![0u8; (w.width * w.height * 4) as usize];
+             {
+                 let slice = w.staging.slice(..w.staging_size);
+diff --git a/crates/backend-wgpu/src/sink.rs b/crates/backend-wgpu/src/sink.rs
+index 1e61140..7f481fb 100644
+--- a/crates/backend-wgpu/src/sink.rs
++++ b/crates/backend-wgpu/src/sink.rs
+@@ -133,31 +133,37 @@ enum WorkerCommand {
+     Shutdown,
+ }
+ 
++#[cfg(not(target_arch = "wasm32"))]
++fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
++    if let Some(message) = payload.downcast_ref::<&str>() {
++        (*message).to_string()
++    } else if let Some(message) = payload.downcast_ref::<String>() {
++        message.clone()
++    } else {
++        "unknown panic payload".to_string()
++    }
++}
++
+ #[cfg(not(target_arch = "wasm32"))]
+ impl RenderWorker {
+     fn run(mut self, work_rx: crossbeam_channel::Receiver<WorkerCommand>) {
+         while let Ok(command) = work_rx.recv() {
+-            match command {
+-                WorkerCommand::LoadTexturePack(pack) => self.gx.texture_pack = *pack,
+-                WorkerCommand::Actions(batch) => self.exec_batch(batch),
+-                WorkerCommand::DrainEfbCopies(request) => self.drain_efb_copies(request),
+-                WorkerCommand::PeekEfbDepth {
+-                    x,
+-                    y,
+-                    mut batch,
+-                    done_tx,
+-                } => {
+-                    let worker_scratch = self.gx.replace_vertex_scratch(std::mem::take(&mut batch.vertices));
+-                    for action in batch.actions.drain(..) {
+-                        self.exec_action(action);
+-                    }
+-
+-                    let depth = self.gx.peek_efb_depth(&self.device, &self.queue, x, y);
+-                    batch.vertices = self.gx.replace_vertex_scratch(worker_scratch);
++            if matches!(&command, WorkerCommand::Shutdown) {
++                break;
++            }
+ 
+-                    let _ = done_tx.send((batch, depth));
+-                }
+-                WorkerCommand::Shutdown => break,
++            // A panic inside one command must not kill the render worker:
++            // once the worker thread is gone every later channel send fails
++            // with a misleading `SendError`, which hides the original cause.
++            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++                self.handle_command(command);
++            }));
++
++            if let Err(payload) = result {
++                tracing::error!(
++                    "render worker command panicked: {}",
++                    panic_message(&*payload)
++                );
+             }
+         }
+ 
+@@ -177,6 +183,50 @@ impl RenderWorker {
+         }
+     }
+ 
++    fn handle_command(&mut self, command: WorkerCommand) {
++        match command {
++            WorkerCommand::LoadTexturePack(pack) => self.gx.texture_pack = *pack,
++            WorkerCommand::Actions(batch) => self.exec_batch(batch),
++            WorkerCommand::DrainEfbCopies(request) => self.drain_efb_copies(request),
++            WorkerCommand::PeekEfbDepth {
++                x,
++                y,
++                mut batch,
++                done_tx,
++            } => {
++                // Always reply, even if the depth probe panics; otherwise the
++                // emulator thread blocks forever in `done_rx.recv()`.
++                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++                    let worker_scratch = self
++                        .gx
++                        .replace_vertex_scratch(std::mem::take(&mut batch.vertices));
++                    for action in batch.actions.drain(..) {
++                        self.exec_action(action);
++                    }
++
++                    let depth = self.gx.peek_efb_depth(&self.device, &self.queue, x, y);
++                    batch.vertices = self.gx.replace_vertex_scratch(worker_scratch);
++
++                    depth
++                }));
++
++                let depth = match result {
++                    Ok(depth) => depth,
++                    Err(payload) => {
++                        tracing::error!(
++                            "render worker peek_efb_depth panicked: {}",
++                            panic_message(&*payload)
++                        );
++                        0x00FF_FFFF
++                    }
++                };
++
++                let _ = done_tx.send((batch, depth));
++            }
++            WorkerCommand::Shutdown => unreachable!(),
++        }
++    }
++
+     fn exec_action(&mut self, action: GxAction) {
+         self.gx.process_action(&self.device, &self.queue, &action);
+ 
+@@ -238,53 +288,73 @@ impl RenderWorker {
+             .fetch_add(batch_started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+     }
+ 
+-    fn drain_efb_copies(&mut self, mut request: EfbDrainRequest) {
+-        #[cfg(feature = "gx-stats")]
+-        let batch_started = std::time::Instant::now();
++    fn drain_efb_copies(&mut self, request: EfbDrainRequest) {
++        let EfbDrainRequest {
++            mem1_addr,
++            mem1_len,
++            mem2_addr,
++            mem2_len,
++            mut batch,
++            done_tx,
++        } = request;
+ 
+-        let expected_vertex_len = request.batch.vertices.len();
+-        self.exec_batch_returning_vertices(&mut request.batch);
+-        debug_assert_eq!(request.batch.vertices.len(), expected_vertex_len);
+-
+-        let mut ram = unsafe {
+-            // The emu thread blocks on `done_tx` and holds the only mutable
+-            // RamViewMut while this command runs. FIFO channel ordering also
+-            // ensures all prior EFB copy commands have reached the worker.
+-            let mem1 = std::slice::from_raw_parts_mut(request.mem1_addr as *mut u8, request.mem1_len);
+-            let mem2 = std::slice::from_raw_parts_mut(request.mem2_addr as *mut u8, request.mem2_len);
+-            gecko::mmio::RamViewMut {
+-                mem1,
+-                mem2,
+-                memory_page_generations: &[],
+-            }
+-        };
+-        #[cfg(feature = "gx-stats")]
+-        let writeback_count = self.gx.pending_writebacks.len() as u64;
+-        #[cfg(feature = "gx-stats")]
+-        let writeback_started = std::time::Instant::now();
+-        self.gx.drain_pending_writebacks(&self.device, &self.queue, &mut ram);
++        // Always reply, even if a wgpu operation panics; otherwise the
++        // emulator thread blocks forever in `done_rx.recv()`.
++        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++            #[cfg(feature = "gx-stats")]
++            let batch_started = std::time::Instant::now();
+ 
+-        #[cfg(feature = "gx-stats")]
+-        {
+-            self.gx.stats.efb_drain_requests.fetch_add(1, Ordering::Relaxed);
+-            if writeback_count != 0 {
+-                self.gx.stats.efb_drain_nonempty.fetch_add(1, Ordering::Relaxed);
+-                self.gx
+-                    .stats
+-                    .efb_writebacks
+-                    .fetch_add(writeback_count, Ordering::Relaxed);
++            let expected_vertex_len = batch.vertices.len();
++            self.exec_batch_returning_vertices(&mut batch);
++            debug_assert_eq!(batch.vertices.len(), expected_vertex_len);
++
++            let mut ram = unsafe {
++                // The emu thread blocks on `done_tx` and holds the only mutable
++                // RamViewMut while this command runs. FIFO channel ordering also
++                // ensures all prior EFB copy commands have reached the worker.
++                let mem1 = std::slice::from_raw_parts_mut(mem1_addr as *mut u8, mem1_len);
++                let mem2 = std::slice::from_raw_parts_mut(mem2_addr as *mut u8, mem2_len);
++                gecko::mmio::RamViewMut {
++                    mem1,
++                    mem2,
++                    memory_page_generations: &[],
++                }
++            };
++            #[cfg(feature = "gx-stats")]
++            let writeback_count = self.gx.pending_writebacks.len() as u64;
++            #[cfg(feature = "gx-stats")]
++            let writeback_started = std::time::Instant::now();
++            self.gx.drain_pending_writebacks(&self.device, &self.queue, &mut ram);
++
++            #[cfg(feature = "gx-stats")]
++            {
++                self.gx.stats.efb_drain_requests.fetch_add(1, Ordering::Relaxed);
++                if writeback_count != 0 {
++                    self.gx.stats.efb_drain_nonempty.fetch_add(1, Ordering::Relaxed);
++                    self.gx
++                        .stats
++                        .efb_writebacks
++                        .fetch_add(writeback_count, Ordering::Relaxed);
++                    self.gx
++                        .stats
++                        .efb_writeback_cpu_ns
++                        .fetch_add(writeback_started.elapsed().as_nanos() as u64, Ordering::Relaxed);
++                }
+                 self.gx
+                     .stats
+-                    .efb_writeback_cpu_ns
+-                    .fetch_add(writeback_started.elapsed().as_nanos() as u64, Ordering::Relaxed);
++                    .worker_batch_cpu_ns
++                    .fetch_add(batch_started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+             }
+-            self.gx
+-                .stats
+-                .worker_batch_cpu_ns
+-                .fetch_add(batch_started.elapsed().as_nanos() as u64, Ordering::Relaxed);
++        }));
++
++        if let Err(payload) = result {
++            tracing::error!(
++                "render worker EFB drain panicked: {}",
++                panic_message(&*payload)
++            );
+         }
+ 
+-        let _ = request.done_tx.send(request.batch);
++        let _ = done_tx.send(batch);
+     }
+ }
+ 
